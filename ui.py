@@ -38,10 +38,7 @@ html, body, [class*="css"], .stApp, button, input, textarea {
 .block-container {max-width: 860px; padding-top: 2.2rem; padding-bottom: 7rem;}
 
 /* Sidebar */
-section[data-testid="stSidebar"] {
-  background: #FFFFFF;
-  border-right: 1px solid var(--line);
-}
+section[data-testid="stSidebar"] {background: #FFFFFF; border-right: 1px solid var(--line);}
 .brand {display: flex; align-items: center; gap: 10px; margin-bottom: 18px;}
 .brand-mark {
   width: 38px; height: 38px; border-radius: 12px;
@@ -116,13 +113,14 @@ div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
 .assistant-b {background: #FFFFFF; border: 1px solid var(--line); border-bottom-left-radius: 6px;}
 .blocked-b {background: var(--amber-soft); border: 1px solid #F3D9A4; color: #5C3D0E; border-bottom-left-radius: 6px;}
 .tag {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 0.68rem; font-weight: 700;
-  letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 6px; opacity: 0.8;
+  display: flex; align-items: center; gap: 6px; font-size: 0.68rem; font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 6px;
 }
 .tag.ok {color: var(--teal);}
 .tag.warn {color: var(--amber);}
+.answer-text {display: block;}
 .source {
-  display: inline-flex; align-items: center; gap: 6px; margin: 2px 4px 0 0;
+  display: inline-flex; align-items: center; gap: 6px; margin: 8px 6px 0 0;
   background: var(--teal-soft); color: #0A6E63; border: 1px solid #BDE7DF;
   padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
 }
@@ -131,12 +129,9 @@ div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
   background: rgba(255,255,255,0.6); border: 1px dashed #C9D6E3; border-radius: 16px; margin-top: 8px;
 }
 
-/* Inputs */
-div[data-testid="stAudioInput"] {
-  background: #FFFFFF; border: 1px solid var(--line); border-radius: 16px; padding: 6px 10px;
-}
-div[data-testid="stChatInput"] textarea {font-size: 0.95rem !important;}
+/* Chat input with built-in microphone */
 div[data-testid="stChatInput"] {border-radius: 16px;}
+div[data-testid="stChatInput"] textarea {font-size: 0.95rem !important;}
 </style>
 """
 
@@ -167,20 +162,13 @@ def bubble(role, text):
             "</div>"
         )
     if text.startswith("blocked:"):
-        body = (
-            '<div class="tag warn">⚠ Blocked by guardrail</div>'
-            f"{safe}"
-        )
+        body = f'<div class="tag warn">⚠ Blocked by guardrail</div><span class="answer-text">{safe}</span>'
         return (
             '<div class="row"><div class="avatar">🛡</div>'
             f'<div class="bubble blocked-b">{body}</div></div>'
         )
-    safe = re.sub(
-        r"\(source: ([\w.]+)\)",
-        r'</span><span class="source">📄 \1</span><span>',
-        safe,
-    )
-    body = f'<div class="tag ok">✓ Helpdesk</div><span>{safe}</span>'
+    safe = re.sub(r"\(source: ([\w.]+)\)", r'<span class="source">📄 \1</span>', safe)
+    body = f'<div class="tag ok">✓ Helpdesk</div><span class="answer-text">{safe}</span>'
     return (
         '<div class="row"><div class="avatar">🛠</div>'
         f'<div class="bubble assistant-b">{body}</div></div>'
@@ -198,6 +186,15 @@ def answer(question):
             speak(reply)
         except Exception:
             st.warning("Could not read the answer aloud on this computer.")
+
+
+def audio_to_file(audio):
+    """Save the microphone recording to a WAV file and return its path."""
+    data = audio.getvalue() if hasattr(audio, "getvalue") else audio.read()
+    path = os.path.join(tempfile.gettempdir(), "ui_question.wav")
+    with open(path, "wb") as f:
+        f.write(data)
+    return path, hashlib.md5(data).hexdigest()
 
 
 if "messages" not in st.session_state:
@@ -222,7 +219,7 @@ with st.sidebar:
                 st.session_state.pending = example
     st.markdown('<div class="side-label">Settings</div>', unsafe_allow_html=True)
     st.checkbox("Read answers aloud", key="read_aloud")
-    if st.button("🗑  Clear conversation", key="clear"):
+    if st.button("Clear conversation", key="clear"):
         st.session_state.messages = []
         st.session_state.last_audio = None
         st.rerun()
@@ -248,7 +245,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ---- Handle a question picked from the sidebar ----
+# ---- Question picked from the sidebar or welcome cards ----
 if st.session_state.get("pending"):
     answer(st.session_state.pop("pending"))
 
@@ -268,7 +265,7 @@ if not st.session_state.messages:
                 st.session_state.pending = label.split("  ", 1)[1]
                 st.rerun()
     st.markdown(
-        '<div class="empty">Type below, or tap the microphone to ask by voice.</div>',
+        '<div class="empty">Type below, or tap the microphone in the box to ask by voice.</div>',
         unsafe_allow_html=True,
     )
 else:
@@ -277,26 +274,27 @@ else:
         unsafe_allow_html=True,
     )
 
-# ---- Voice input ----
-audio = st.audio_input("🎙  Ask by voice")
-if audio is not None:
-    data = audio.getvalue()
-    fingerprint = hashlib.md5(data).hexdigest()
-    if fingerprint != st.session_state.last_audio:
-        st.session_state.last_audio = fingerprint
-        path = os.path.join(tempfile.gettempdir(), "ui_question.wav")
-        with open(path, "wb") as f:
-            f.write(data)
-        with st.spinner("Listening..."):
-            heard = transcribe(path)
-        if heard:
-            answer(heard)
-            st.rerun()
-        else:
-            st.warning("I did not catch that. Please try again.")
+# ---- Chat box with text and microphone ----
+submitted = st.chat_input(
+    "Ask about leave, policies, passwords, expenses...",
+    accept_audio=True,
+)
 
-# ---- Typed input ----
-typed = st.chat_input("Ask about leave, policies, passwords, expenses...")
-if typed:
-    answer(typed)
-    st.rerun()
+if submitted:
+    text = (submitted.text or "").strip()
+    audio = submitted.audio
+
+    if audio is not None:
+        path, fingerprint = audio_to_file(audio)
+        if fingerprint != st.session_state.last_audio:
+            st.session_state.last_audio = fingerprint
+            with st.spinner("Listening..."):
+                heard = transcribe(path)
+            if heard:
+                answer(heard)
+            else:
+                st.warning("I did not catch that. Please try again.")
+            st.rerun()
+    elif text:
+        answer(text)
+        st.rerun()
