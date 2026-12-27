@@ -1,0 +1,10 @@
+mcp<2
+openai-agents
+openai
+psycopg[binary]
+python-dotenv
+numpy
+sounddevice
+soundfile
+pyttsx3
+streamlit
